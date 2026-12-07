@@ -813,7 +813,7 @@
         Sincronización
       </button>
     </nav>
-    <div class="drawer-foot">MFP · Mis Finanzas Personales · v1.1.1</div>
+    <div class="drawer-foot">MFP · Mis Finanzas Personales · v1.2.0</div>
   </div>
 
   <!-- MINI-HEADER: visible solo fuera del Home -->
@@ -1346,6 +1346,7 @@
             <span id="td-nombre-label">Tarjeta Débito</span>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end;">
+            <button class="btn btn-sm" style="background:var(--success);color:white;font-size:11px;" onclick="abrirAbonoTD()">＋ Abono</button>
             <button class="btn btn-sm" style="background:var(--accent);color:white;font-size:11px;" onclick="importarQuincenaTD()">⬇ Quincena</button>
             <button class="btn btn-sm btn-outline" style="font-size:11px;" onclick="gestionarNominasTD()">⚙ Nóminas</button>
             <button class="btn btn-sm btn-outline" style="font-size:11px;" onclick="showTDConfig()">⚙ Config</button>
@@ -1358,13 +1359,13 @@
             <div class="stat-card" style="background:var(--accent-bg);border:1px solid var(--accent-light);cursor:pointer;" onclick="mostrarTrazabilidadTD()">
               <div class="stat-label" style="color:var(--accent);">💰 Saldo disponible</div>
               <div style="font-size:clamp(12px,4vw,19px);font-weight:800;color:var(--accent);font-variant-numeric:tabular-nums;overflow-wrap:break-word;" id="td-saldo">$0</div>
-              <div style="font-size:11px;color:var(--text3);margin-top:2px;" id="td-saldo-det">Ingresos − compras débito</div>
+              <div style="font-size:11px;color:var(--text3);margin-top:2px;" id="td-saldo-det">Ingresos y abonos − compras</div>
               <div style="font-size:11px;color:var(--accent);margin-top:4px;font-weight:600;">🔍 Ver trazabilidad</div>
             </div>
             <div class="stat-card" style="background:var(--success-bg);border:1px solid var(--success-border);">
-              <div class="stat-label" style="color:var(--success);">📥 Ingresos nómina</div>
+              <div class="stat-label" style="color:var(--success);">📥 Ingresos</div>
               <div style="font-size:clamp(11px,3.8vw,17px);font-weight:800;color:var(--success);font-variant-numeric:tabular-nums;overflow-wrap:break-word;" id="td-ingresos">$0</div>
-              <div style="font-size:11px;color:var(--text3);margin-top:2px;">Nómina mes actual</div>
+              <div style="font-size:11px;color:var(--text3);margin-top:2px;">Nómina y abonos del mes</div>
             </div>
             <div class="stat-card" style="background:var(--danger-bg);border:1px solid var(--danger-border);">
               <div class="stat-label" style="color:var(--danger);">💳 Compras débito</div>
@@ -5309,6 +5310,74 @@ function calcSaldoTD(mesKey) {
   return { ingresos: ingresosMes, compras: comprasMes, ingresosTotal, comprasTotal, saldo };
 }
 
+
+// ===== ABONOS A LA TARJETA DÉBITO (transferencias, pagos, consignaciones) =====
+function abrirAbonoTD() {
+  document.getElementById('abonoTDModal')?.remove();
+  const hoy = new Date(); const pad = n => String(n).padStart(2,'0');
+  const f = `${hoy.getFullYear()}-${pad(hoy.getMonth()+1)}-${pad(hoy.getDate())}`;
+  const m = document.createElement('div');
+  m.id = 'abonoTDModal';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:600;display:flex;align-items:flex-end;justify-content:center;backdrop-filter:blur(3px);';
+  const inp = 'width:100%;padding:11px 12px;border:1.5px solid var(--border);border-radius:10px;font-size:15px;font-family:inherit;background:var(--surface);color:var(--text);outline:none;';
+  const lab = 'font-size:11px;font-weight:600;color:var(--text3);display:block;margin:12px 0 4px;';
+  m.innerHTML = `
+    <div style="background:var(--surface);border-radius:16px 16px 0 0;padding:22px 18px calc(26px + env(safe-area-inset-bottom));width:100%;max-width:520px;box-shadow:var(--shadow-md);max-height:92vh;overflow-y:auto;">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <div style="font-size:17px;font-weight:700;color:var(--text);">➕ Abono a tarjeta débito</div>
+        <button onclick="document.getElementById('abonoTDModal').remove()" style="width:30px;height:30px;border-radius:8px;border:1px solid var(--border);background:none;cursor:pointer;font-size:16px;color:var(--text2);">✕</button>
+      </div>
+      <label style="${lab}">Tipo de abono</label>
+      <div id="abTipo" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+        ${['Transferencia','Pago','Consignación'].map((t,i)=>`<button type="button" data-t="${t}" onclick="selAbonoTipo(this)" style="padding:10px 4px;border-radius:10px;border:1.5px solid ${i?'var(--border)':'var(--accent)'};background:${i?'none':'var(--accent-bg)'};color:${i?'var(--text2)':'var(--accent)'};font-weight:700;font-size:12px;cursor:pointer;font-family:inherit;">${t}</button>`).join('')}
+      </div>
+      <label style="${lab}">Valor ($)</label>
+      <input id="abValor" type="text" inputmode="numeric" placeholder="0" style="${inp}">
+      <label style="${lab}">Fecha</label>
+      <input id="abFecha" type="date" value="${f}" style="${inp}">
+      <label style="${lab}">Descripción u origen (opcional)</label>
+      <input id="abDesc" type="text" maxlength="80" placeholder="Ej: Transferencia de Nequi, pago de cliente…" style="${inp}">
+      <div id="abErr" style="font-size:12px;color:var(--danger);min-height:18px;margin-top:8px;"></div>
+      <button onclick="guardarAbonoTD()" style="width:100%;padding:13px;border-radius:12px;border:none;background:var(--success);color:#fff;font-size:15px;font-weight:800;cursor:pointer;font-family:inherit;">Guardar abono</button>
+    </div>`;
+  m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+  document.body.appendChild(m);
+  moneyInit(document.getElementById('abValor'), 0);
+  m.dataset.tipo = 'Transferencia';
+  setTimeout(() => document.getElementById('abValor')?.focus(), 150);
+}
+function selAbonoTipo(btn) {
+  const m = document.getElementById('abonoTDModal'); if (!m) return;
+  m.dataset.tipo = btn.dataset.t;
+  m.querySelectorAll('#abTipo button').forEach(b => {
+    const on = b === btn;
+    b.style.borderColor = on ? 'var(--accent)' : 'var(--border)';
+    b.style.background  = on ? 'var(--accent-bg)' : 'none';
+    b.style.color       = on ? 'var(--accent)' : 'var(--text2)';
+  });
+}
+function guardarAbonoTD() {
+  const m = document.getElementById('abonoTDModal'); if (!m) return;
+  const valor = moneyVal(document.getElementById('abValor'));
+  const fecha = document.getElementById('abFecha').value;
+  const desc  = document.getElementById('abDesc').value.trim();
+  const tipo  = m.dataset.tipo || 'Transferencia';
+  const err   = document.getElementById('abErr');
+  if (!(valor > 0)) { err.textContent = 'Ingresa un valor mayor a cero.'; return; }
+  if (!fecha)       { err.textContent = 'Selecciona la fecha.'; return; }
+  const [y, mo] = fecha.split('-').map(Number);
+  const key = gastosKey(y, mo - 1);
+  if (!gastosData[key]) gastosData[key] = { ingresos:[], egresos:[], tc:[] };
+  if (!gastosData[key].ingresos) gastosData[key].ingresos = [];
+  gastosData[key].ingresos.push({
+    fecha, concepto: `Abono ${tipo}` + (desc ? ` · ${desc}` : ''), tipo: 'Abono',
+    valor: Math.round(valor), fuenteTD: 'abono', subtipo: tipo
+  });
+  saveGastos();
+  m.remove();
+  renderGastos();
+}
+
 function renderTDPanel(mes, mesKey) {
   if (!mesKey) mesKey = gastosKey(gastosYear, gastosMonth);
   const { ingresos, compras, saldo } = calcSaldoTD(mesKey);
@@ -5351,6 +5420,7 @@ function renderTDPanel(mes, mesKey) {
 
   tbody.innerHTML = todos.map(m => {
     const esIngr  = m.esTipo === 'nomina';
+    const esAbono = m.fuenteTD === 'abono';
     const fechaFmt = m.fecha
       ? new Date(m.fecha + 'T12:00:00').toLocaleDateString('es-CO', { day:'2-digit', month:'short', year:'2-digit' })
       : '—';
@@ -5359,8 +5429,8 @@ function renderTDPanel(mes, mesKey) {
       <td style="padding:7px 8px;border-bottom:1px solid var(--border);font-size:11px;color:var(--text3);white-space:nowrap;">${fechaFmt}</td>
       <td style="padding:7px 8px;border-bottom:1px solid var(--border);text-align:center;">
         <span style="font-size:10px;padding:2px 8px;border-radius:10px;font-weight:700;
-          ${esIngr ? 'background:#DBEAFE;color:#1D4ED8;' : 'background:#FEE2E2;color:#B91C1C;'}">
-          ${esIngr ? '📥 Nómina' : '💳 Compra'}
+          ${esAbono ? 'background:#DCFCE7;color:#15803D;' : esIngr ? 'background:#DBEAFE;color:#1D4ED8;' : 'background:#FEE2E2;color:#B91C1C;'}">
+          ${esAbono ? '➕ ' + esc(m.subtipo || 'Abono') : esIngr ? '📥 Nómina' : '💳 Compra'}
         </span>
       </td>
       <td style="padding:7px 14px;border-bottom:1px solid var(--border);text-align:right;font-size:13px;font-weight:700;
@@ -5585,7 +5655,7 @@ function importarQuincenaTD() {
     // Verificar si ya fue importado
     const keyPago = `${yPago}-${pad(mPago)}`;
     const mesPago = gastosData[keyPago];
-    const yaImportado = mesPago?.ingresos?.some(i => i.fuenteTD && i.concepto.includes(MESES[m-1]));
+    const yaImportado = mesPago?.ingresos?.some(i => i.fuenteTD && i.fuenteTD !== 'abono' && i.concepto.includes(MESES[m-1]));
     return `<option value="${mk}" ${yaImportado ? 'style="color:var(--text3);"' : ''}>
       ${MESES[m-1]} ${y} → pago en ${MESES[mPago-1]} ${yPago}${yaImportado ? ' ✓ ya importado' : ''}
     </option>`;
@@ -6125,20 +6195,56 @@ function imprimirNomina() {
   </div>
 </body></html>`;
 
-  const ventana = window.open('', '_blank', 'width=800,height=700');
-  if (!ventana) { alert('⚠ El navegador bloqueó la ventana emergente.\nPermite las ventanas emergentes para esta página e intenta de nuevo.'); return; }
-  ventana.document.write(html);
-  ventana.document.close();
-  ventana.onload = () => {
-    ventana.focus();
-    ventana.print();
-  };
+  mostrarDocumento(html, 'Liquidación ' + mesLabel);
 }
 
 
 // ══════════════════════════════════════════════════════════════
 // DESPRENDIBLE DE PAGO
 // ══════════════════════════════════════════════════════════════
+// Visor de documentos dentro de la app (evita window.open, que cierra la PWA instalada)
+function mostrarDocumento(html, titulo) {
+  document.getElementById('docViewer')?.remove();
+  const v = document.createElement('div');
+  v.id = 'docViewer';
+  v.style.cssText = 'position:fixed;inset:0;z-index:9500;background:var(--bg);display:flex;flex-direction:column;';
+  v.innerHTML = `
+    <div style="display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;background:var(--gradient-brand);color:#fff;">
+      <button id="docBack" aria-label="Cerrar" style="width:44px;height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.16);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+      </button>
+      <div style="flex:1;min-width:0;font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+      <button id="docPrint" style="padding:10px 14px;border-radius:12px;border:none;background:#fff;color:#1E40AF;font-weight:800;font-size:13px;cursor:pointer;font-family:inherit;flex-shrink:0;">🖨 Imprimir / PDF</button>
+    </div>
+    <div id="docWrap" style="flex:1;overflow:auto;background:#e5e7eb;-webkit-overflow-scrolling:touch;position:relative;">
+      <iframe id="docFrame" style="width:794px;border:0;background:#fff;transform-origin:0 0;display:block;"></iframe>
+    </div>`;
+  v.children[0].children[1].textContent = titulo || 'Documento';
+  document.body.appendChild(v);
+  const f = v.querySelector('#docFrame');
+  f.srcdoc = html;
+  // Ajustar el documento (A4, 794 px) al ancho de la pantalla
+  const wrap = v.querySelector('#docWrap');
+  const ajustar = () => {
+    const s = Math.min(1, wrap.clientWidth / 794);
+    f.style.transform = `scale(${s})`;
+    f.style.height = Math.ceil(wrap.clientHeight / s) + 'px';
+    wrap.style.height = '';
+  };
+  f.onload = () => {
+    ajustar();
+    try { const d = f.contentDocument; const s = Math.min(1, wrap.clientWidth / 794);
+      f.style.height = Math.max(d.documentElement.scrollHeight, wrap.clientHeight / s) + 'px';
+      wrap.firstElementChild.parentElement.style.setProperty('--s', s);
+      f.parentElement.style.height = ''; 
+      f.style.marginBottom = (-(1 - s) * parseFloat(f.style.height)) + 'px'; } catch (_) {}
+  };
+  window.addEventListener('resize', ajustar);
+  const cerrar = () => v.remove();
+  v.querySelector('#docBack').onclick = cerrar;
+  v.querySelector('#docPrint').onclick = () => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { window.print(); } };
+}
+
 function generarDesprendible(qnum) {
   const src = qnum === 1 ? window._mfpQ1 : window._mfpQ2;
   if (!src) { alert('⚠ Genera la liquidación primero para ver el desprendible.'); return; }
@@ -6316,14 +6422,7 @@ ${pactoDev > 0 ? `<tr><td style="padding:2px 7px;font-size:8pt;">+ Pacto colecti
 
 </body></html>`;
 
-  const ventana = window.open('', '_blank', 'width=860,height=720');
-  if (!ventana) {
-    alert('El navegador bloque\u00f3 la ventana emergente.\nPermite las ventanas emergentes e intenta de nuevo.');
-    return;
-  }
-  ventana.document.write(html);
-  ventana.document.close();
-  ventana.onload = () => { ventana.focus(); ventana.print(); };
+  mostrarDocumento(html, 'Desprendible ' + label);
 }
 
 
