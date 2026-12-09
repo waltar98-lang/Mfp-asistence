@@ -800,6 +800,10 @@
         Asistencia
       </button>
       <div class="drawer-section">Cuenta y ajustes</div>
+      <button class="drawer-item" onclick="closeDrawer();abrirRecordatorios()">
+        <span class="di-icon" style="font-size:16px;">🔔</span>
+        Recordatorios
+      </button>
       <button class="drawer-item" onclick="closeDrawer();abrirUsuarioModal()">
         <span class="di-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
         Usuario
@@ -813,7 +817,7 @@
         Sincronización
       </button>
     </nav>
-    <div class="drawer-foot">MFP · Mis Finanzas Personales · v1.2.0</div>
+    <div class="drawer-foot">MFP · Mis Finanzas Personales · v1.4.0</div>
   </div>
 
   <!-- MINI-HEADER: visible solo fuera del Home -->
@@ -869,6 +873,7 @@
           </div>
         </div>
 
+        <button class="dots-btn" id="bellBtn" onclick="abrirRecordatorios()" title="Recordatorios de marcación" aria-label="Recordatorios de marcación" style="position:absolute;right:56px;top:8px;font-size:17px;">🔔</button>
         <svg viewBox="0 0 200 200" width="56" height="56" role="img" style="filter:drop-shadow(0 2px 8px rgba(0,0,0,0.25));flex-shrink:0;">
           <title>MFP Logo</title>
           <defs>
@@ -7578,6 +7583,198 @@ setTimeout(verificarVencimientosCDT, 1200);
 
   // Pedir almacenamiento persistente (evita que el navegador borre localStorage/datos)
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
+})();
+</script>
+
+<script>
+// ===== RECORDATORIOS DE MARCACIÓN (ingreso y salida con biometría) =====
+const NOTIF_KEY = 'mfp_notif', NOTIF_FIRED = 'mfp_notif_fired';
+function notifCfg() {
+  let c = {}; try { c = JSON.parse(localStorage.getItem(NOTIF_KEY) || '{}'); } catch (_) {}
+  return { on: !!c.on, antes: c.antes ?? 15, aviso2: c.aviso2 !== false };
+}
+function notifGuardar(c) { try { localStorage.setItem(NOTIF_KEY, JSON.stringify(c)); } catch (_) {} }
+
+// Calcula los recordatorios de los turnos programados (ayer, hoy, mañana)
+function calcularRecordatorios(ahora = new Date(), cfg = notifCfg()) {
+  const out = [];
+  for (const off of [-1, 0, 1]) {
+    const b = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() + off);
+    const key = dateKey(b.getFullYear(), b.getMonth(), b.getDate());
+    const t = TURNOS[turnos[key]];
+    if (!t || t.descanso) continue;
+    const y = b.getFullYear(), m = b.getMonth(), d = b.getDate();
+    const ini = new Date(y, m, d, 0, Math.round(t.inicio * 60));
+    const fin = new Date(y, m, d + (t.fin <= t.inicio ? 1 : 0), 0, Math.round(t.fin * 60));
+    const hh = x => x.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+    const min = n => new Date(n);
+    out.push({ id: 'in1|' + key, tipo: 'ingreso', at: ini - cfg.antes * 60000, ini, fin,
+      title: '⏰ Marca tu ingreso', body: `Tu turno «${t.label}» inicia a las ${hh(ini)}. Registra tu ingreso con biometría.` });
+    if (cfg.aviso2) out.push({ id: 'in2|' + key, tipo: 'ingreso', at: +ini + 5 * 60000, ini, fin,
+      title: '⚠ Aún no marcas tu ingreso', body: `Tu turno «${t.label}» ya inició (${hh(ini)}). Marca tu ingreso ahora.` });
+    out.push({ id: 'out1|' + key, tipo: 'salida', at: +fin, ini, fin,
+      title: '🚪 Marca tu salida', body: `Terminó tu turno «${t.label}» (${hh(fin)}). Registra tu salida con biometría.` });
+    if (cfg.aviso2) out.push({ id: 'out2|' + key, tipo: 'salida', at: +fin + 20 * 60000, ini, fin,
+      title: '⚠ Última llamada para marcar salida', body: `Te quedan ~10 minutos para registrar tu salida (hasta las ${hh(new Date(+fin + 30 * 60000))}).` });
+  }
+  return out;
+}
+// ¿Ya se marcó? (evita avisar de lo que ya se hizo)
+function yaMarcado(r, regs = getRegistros()) {
+  const ts = x => +new Date(x.fecha);
+  if (r.tipo === 'ingreso') return regs.some(x => x.tipo === 'ingreso' && ts(x) >= r.ini - 60 * 60000 && ts(x) <= +r.fin);
+  return regs.some(x => x.tipo === 'salida' && ts(x) >= r.fin - 5 * 60000 && ts(x) <= +r.fin + 45 * 60000);
+}
+function pendientesRecordatorio(ahora = new Date(), cfg = notifCfg(), fired = notifFiredSet()) {
+  const regs = getRegistros();
+  return calcularRecordatorios(ahora, cfg).filter(r => r.at <= ahora && ahora - r.at <= 15 * 60000 && !fired.has(r.id) && !yaMarcado(r, regs));
+}
+function notifFiredSet() { try { return new Set(JSON.parse(localStorage.getItem(NOTIF_FIRED) || '[]')); } catch (_) { return new Set(); } }
+function notifMarcarEnviado(id) { const s = [...notifFiredSet(), id].slice(-80); try { localStorage.setItem(NOTIF_FIRED, JSON.stringify(s)); } catch (_) {} }
+
+async function _notify(title, body, tag, data) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+  const opts = { body, tag, icon: '/icon-192.png', badge: '/favicon-32.png', vibrate: [200, 100, 200, 100, 200],
+    requireInteraction: true, renotify: true, data: data || { url: '/?go=marcar' } };
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg) { await reg.showNotification(title, opts); return true; }
+    new Notification(title, opts); return true;
+  } catch (_) { return false; }
+}
+async function notifTick(ahora = new Date()) {
+  const cfg = notifCfg(); if (!cfg.on) return;
+  for (const r of pendientesRecordatorio(ahora, cfg)) {
+    notifMarcarEnviado(r.id);
+    await _notify(r.title, r.body, r.id, { url: '/?go=marcar' });
+    if (!document.hidden) notifBanner(r.title, r.body);
+  }
+}
+function notifBanner(t, b) {
+  document.getElementById('notifBanner')?.remove();
+  const d = document.createElement('div'); d.id = 'notifBanner';
+  d.style.cssText = 'position:fixed;left:12px;right:12px;top:calc(10px + env(safe-area-inset-top));z-index:9600;background:var(--surface);color:var(--text);border:1px solid var(--accent);border-radius:14px;padding:12px 14px;box-shadow:var(--shadow-md);display:flex;gap:10px;align-items:center;';
+  d.innerHTML = '<div style="flex:1;min-width:0;"><div style="font-weight:800;font-size:14px;"></div><div style="font-size:12px;color:var(--text2);margin-top:2px;"></div></div><button style="border:none;border-radius:10px;padding:9px 12px;background:var(--accent);color:#fff;font-weight:800;font-size:12px;cursor:pointer;font-family:inherit;">Marcar</button><button aria-label="Cerrar" style="border:none;background:none;color:var(--text3);font-size:18px;cursor:pointer;">✕</button>';
+  d.children[0].children[0].textContent = t; d.children[0].children[1].textContent = b;
+  d.children[1].onclick = () => { d.remove(); irAMarcar(); };
+  d.children[2].onclick = () => d.remove();
+  document.body.appendChild(d); setTimeout(() => d.remove(), 20000);
+}
+function irAMarcar() {
+  const n = new Date();
+  try { abrirDiaAsistencia(dateKey(n.getFullYear(), n.getMonth(), n.getDate())); } catch (_) {}
+}
+
+// Agenda para el service worker (avisos con la app cerrada, cuando el sistema lo permite)
+async function notifSincronizarSW() {
+  try {
+    const cfg = notifCfg(); const c = await caches.open('mfp-sched');
+    const n = new Date(); const lista = cfg.on ? calcularRecordatorios(n, cfg).filter(r => r.at > n - 20 * 60000).map(r => ({ id: r.id, tipo: r.tipo, at: r.at, ini: +r.ini, fin: +r.fin, title: r.title, body: r.body })) : [];
+    const regs = getRegistros().slice(0, 40).map(x => ({ tipo: x.tipo, t: +new Date(x.fecha) }));
+    await c.put('/__sched.json', new Response(JSON.stringify({ lista, regs, on: cfg.on })));
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg && reg.periodicSync) {
+      if (cfg.on) await reg.periodicSync.register('mfp-recordatorios', { minInterval: 15 * 60 * 1000 }).catch(() => {});
+      else await reg.periodicSync.unregister('mfp-recordatorios').catch(() => {});
+    }
+  } catch (_) {}
+}
+
+// ===== PUSH DESDE EL SERVIDOR (llega con la app cerrada) =====
+function _b64u(b){const p='='.repeat((4-b.length%4)%4);const r=atob((b+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from([...r].map(c=>c.charCodeAt(0)));}
+let _pushTimer=null;
+async function pushSuscribir() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return {ok:false, motivo:'Este navegador no admite push.'};
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const r = await fetch('/.netlify/functions/push-config', {cache:'no-store'});
+      if (!r.ok) return {ok:false, motivo:'El servidor de avisos no está disponible (¿se desplegó desde GitHub con la carpeta netlify?).'};
+      const {publicKey} = await r.json();
+      sub = await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:_b64u(publicKey)});
+    }
+    return await pushSincronizar(sub);
+  } catch (e) { return {ok:false, motivo:String(e && e.message || e)}; }
+}
+async function pushSincronizar(sub) {
+  try {
+    const cfg = notifCfg();
+    if (!sub) { const reg = await navigator.serviceWorker.getRegistration(); sub = reg && await reg.pushManager.getSubscription(); }
+    if (!sub) return {ok:false, motivo:'sin suscripción'};
+    const n = new Date();
+    const lista = cfg.on ? calcularRecordatorios(n, cfg).filter(r => r.at > n - 20*60000).map(r => ({id:r.id,tipo:r.tipo,at:+r.at,ini:+r.ini,fin:+r.fin,title:r.title,body:r.body})) : [];
+    const regs = getRegistros().slice(0,40).map(x => ({tipo:x.tipo, t:+new Date(x.fecha)}));
+    const r = await fetch('/.netlify/functions/push-subscribe', {method:'POST', headers:{'content-type':'application/json'},
+      body: JSON.stringify({action:'sync', subscription: sub.toJSON(), on: cfg.on, lista, regs})});
+    return r.ok ? {ok:true} : {ok:false, motivo:'El servidor respondió ' + r.status};
+  } catch (e) { return {ok:false, motivo:String(e && e.message || e)}; }
+}
+async function pushApagar() {
+  try {
+    const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription();
+    if (sub) { await fetch('/.netlify/functions/push-subscribe', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({action:'off', endpoint: sub.endpoint})}); await sub.unsubscribe(); }
+  } catch (_) {}
+}
+function pushProgramarSync() {   // cambios de turnos / marcaciones → reenviar agenda (con retardo)
+  if (!('Notification' in window) || !notifCfg().on || Notification.permission !== 'granted') return;
+  clearTimeout(_pushTimer); _pushTimer = setTimeout(() => pushSincronizar(), 2500);
+}
+(function () {
+  const orig = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (k, v) { orig.call(this, k, v); if (k === 'turnos_col' || k === 'mfp_as_registros' || k === 'params_col') { try { pushProgramarSync(); } catch (_) {} } };
+})();
+
+async function notifActivar() {
+  if (!('Notification' in window)) { alert('Este navegador no admite notificaciones.'); return false; }
+  let perm = Notification.permission;
+  if (perm === 'default') perm = await Notification.requestPermission();
+  if (perm !== 'granted') { alert('Las notificaciones están bloqueadas.\nActívalas en Chrome ⋮ → Configuración → Configuración de sitios → Notificaciones, o en los ajustes de la app instalada.'); return false; }
+  return true;
+}
+function abrirRecordatorios() {
+  document.getElementById('notifModal')?.remove();
+  const cfg = notifCfg();
+  const perm = ('Notification' in window) ? Notification.permission : 'unsupported';
+  const m = document.createElement('div'); m.id = 'notifModal';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:600;display:flex;align-items:flex-end;justify-content:center;backdrop-filter:blur(3px);';
+  const sw = (id, on, txt, sub) => `<label style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border);cursor:pointer;"><div style="flex:1;"><div style="font-size:14px;font-weight:700;color:var(--text);">${txt}</div><div style="font-size:11px;color:var(--text3);margin-top:2px;">${sub}</div></div><input type="checkbox" id="${id}" ${on ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--accent);"></label>`;
+  m.innerHTML = `<div style="background:var(--surface);border-radius:16px 16px 0 0;padding:22px 18px calc(26px + env(safe-area-inset-bottom));width:100%;max-width:520px;max-height:92vh;overflow-y:auto;box-shadow:var(--shadow-md);">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;"><div style="font-size:17px;font-weight:700;color:var(--text);">🔔 Recordatorios de marcación</div>
+    <button onclick="document.getElementById('notifModal').remove()" style="width:30px;height:30px;border-radius:8px;border:1px solid var(--border);background:none;cursor:pointer;font-size:16px;color:var(--text2);">✕</button></div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:6px;line-height:1.45;">Te avisa para marcar el ingreso y la salida con biometría según tus turnos programados. No avisa si ya marcaste, si es día de descanso o si no hay turno.</div>
+    ${sw('nfOn', cfg.on && perm === 'granted', 'Activar recordatorios', perm === 'granted' ? 'Permiso concedido' : perm === 'denied' ? 'Permiso bloqueado en el navegador' : 'Se pedirá permiso de notificaciones')}
+    <label style="font-size:11px;font-weight:600;color:var(--text3);display:block;margin:14px 0 4px;">Avisar antes del ingreso</label>
+    <select id="nfAntes" style="width:100%;padding:11px 12px;border:1.5px solid var(--border);border-radius:10px;font-size:15px;font-family:inherit;background:var(--surface);color:var(--text);">${[5, 10, 15, 20, 30].map(n => `<option value="${n}" ${n === cfg.antes ? 'selected' : ''}>${n} minutos antes</option>`).join('')}</select>
+    ${sw('nfAviso2', cfg.aviso2, 'Segundo aviso si no marco', 'A los 5 min de iniciar el turno y 20 min después de terminar')}
+    <div style="font-size:11px;color:var(--text3);margin:12px 0;line-height:1.5;background:var(--surface2);border-radius:10px;padding:10px 12px;">ℹ️ Al guardar, tu agenda de turnos se envía al servidor para que los avisos lleguen aunque la app esté cerrada (máx. ~1 min de retraso). Se actualiza sola cuando cambias turnos o marcas.</div>
+    <div style="display:flex;gap:8px;"><button id="nfTest" style="flex:1;padding:12px;border-radius:12px;border:1px solid var(--border);background:none;color:var(--text);font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;">Enviar prueba</button>
+    <button id="nfSave" style="flex:1;padding:12px;border-radius:12px;border:none;background:var(--accent);color:#fff;font-weight:800;font-size:13px;cursor:pointer;font-family:inherit;">Guardar</button></div></div>`;
+  m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+  document.body.appendChild(m);
+  m.querySelector('#nfTest').onclick = async () => {
+    if (!(await notifActivar())) return;
+    const ok = await _notify('🔔 Prueba de MFP', 'Así se verá tu recordatorio de marcación.', 'prueba', { url: '/?go=marcar' });
+    if (!ok) notifBanner('🔔 Prueba de MFP', 'Así se verá tu recordatorio de marcación.');
+  };
+  m.querySelector('#nfSave').onclick = async () => {
+    const on = m.querySelector('#nfOn').checked;
+    if (on && !(await notifActivar())) { m.querySelector('#nfOn').checked = false; return; }
+    notifGuardar({ on, antes: +m.querySelector('#nfAntes').value, aviso2: m.querySelector('#nfAviso2').checked });
+    let msg = '';
+    if (on) { const r = await pushSuscribir(); msg = r.ok ? '✅ Avisos con la app cerrada activados.' : '⚠ Recordatorios locales activados, pero no los avisos con la app cerrada: ' + r.motivo; }
+    else await pushApagar();
+    m.remove(); notifSincronizarSW(); notifTick(); actualizarCampana(); if (msg) notifBanner('🔔 Recordatorios', msg);
+  };
+}
+function actualizarCampana() { const b = document.getElementById('bellBtn'); if (b) b.textContent = notifCfg().on ? '🔔' : '🔕'; }
+
+(function () {
+  actualizarCampana();
+  setInterval(() => notifTick(), 30000);
+  document.addEventListener('visibilitychange', () => { notifSincronizarSW(); if (!document.hidden) notifTick(); });
+  window.addEventListener('load', () => setTimeout(() => { notifTick(); notifSincronizarSW(); if (notifCfg().on && Notification.permission === 'granted') pushSincronizar(); if (new URLSearchParams(location.search).get('go') === 'marcar') irAMarcar(); }, 1500));
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'IR_A_MARCAR') irAMarcar(); });
 })();
 </script>
 </body>

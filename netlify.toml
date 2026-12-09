@@ -26,3 +26,20 @@
     Referrer-Policy = "strict-origin-when-cross-origin"
     # Permite GPS, cámara y biometría (WebAuthn) para el módulo de asistencia
     Permissions-Policy = "geolocation=(self), camera=(self), publickey-credentials-get=(self), publickey-credentials-create=(self)"
+
+# Funciones del servidor (recordatorios push)
+[functions]
+  directory = "netlify/functions"
+
+# El código del servidor no debe poder leerse como archivo estático
+[[redirects]]
+  from = "/netlify/*"
+  to = "/404.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/package.json"
+  to = "/404.html"
+  status = 404
+  force = true
